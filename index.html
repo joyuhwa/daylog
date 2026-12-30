@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>하루원 - 5분 단위 스터디 플래너 & 캘린더</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'sans-serif'],
+          },
+          colors: {
+            paper: '#FAF8F5',
+            ink: '#2D2A26',
+            muted: '#8A847A',
+            line: '#EAE4DA',
+            accent: '#E07A5F',
+          },
+          boxShadow: {
+            soft: '0 10px 30px -12px rgba(45, 42, 38, 0.08)',
+            card: '0 4px 20px -4px rgba(45, 42, 38, 0.05)',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #FAF8F5;
+      color: #2D2A26;
+      background-image: radial-gradient(#E5DFD5 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #D8D1C7;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #BFB6AA;
+    }
+
+    /* 부드러운 페이드 전환 */
+    .view-enter {
+      animation: fadeSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes fadeSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* 툴팁 */
+    #chartTooltip {
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+
+    /* 달력 날짜 호버 */
+    .cal-cell {
+      transition: all 0.18s ease;
+    }
+    .cal-cell:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 14px -4px rgba(45, 42, 38, 0.08);
+    }
+
+    /* =====================================================================
+       5분 단위 스터디 플래너 그리드 (핵심: 1칸 가로:세로 = 1:2)
+       가로 12칸(5분*12=60분) -> 10분(2칸) * 1시간(1줄) = 정확한 정사각형
+       ===================================================================== */
+    .tt-row {
+      display: grid;
+      grid-template-columns: 3.75rem repeat(12, minmax(0, 1fr));
+      align-items: stretch;
+    }
+
+    @media (max-width: 480px) {
+      .tt-row {
+        grid-template-columns: 3.1rem repeat(12, minmax(0, 1fr));
+      }
+    }
+
+    .tt-cell {
+      aspect-ratio: 1 / 2;
+      position: relative;
+      border-right: 1px solid #EFEAE2;
+      border-bottom: 1px solid #EAE4DA;
+      background-color: #FFFFFF;
+      transition: filter 0.12s ease;
+    }
+
+    /* 10분 단위(짝수 칸 끝) 및 30분(6번째 칸) 강조 선 */
+    .tt-cell.col-10 {
+      border-right-color: #DFD8CE;
+    }
+    .tt-cell.col-30 {
+      border-right: 1.5px solid #C8BFB3;
+    }
+    .tt-cell.col-60 {
+      border-right: 1px solid #EAE4DA;
+    }
+
+    .tt-cell-filled {
+      cursor: pointer;
+    }
+    .tt-cell-filled:hover {
+      filter: brightness(0.94);
+    }
+
+    /* 일정 라벨 (시작 칸 위에 걸쳐서 읽기 좋게 표시) */
+    .tt-event-label {
+      position: absolute;
+      top: 50%;
+      left: 4px;
+      transform: translateY(-50%);
+      z-index: 15;
+      font-size: 11px;
+      font-weight: 600;
+      color: #2D2A26;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+      line-height: 1.1;
+      text-shadow: 0 0 4px rgba(255, 255, 255, 0.75);
+    }
+
+    @media (max-width: 640px) {
+      .tt-event-label {
+        font-size: 10px;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-[#F3D5C1] selection:text-[#2D2A26]">
+
+  <!-- 상단 네비게이션 -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-[#FAF8F5]/85 border-b border-line">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <button id="brandHomeBtn" class="flex items-center gap-2.5 group focus:outline-none">
+        <div class="w-9 h-9 rounded-2xl bg-[#2D2A26] text-[#FAF8F5] flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+            <line x1="9" y1="10" x2="9" y2="20" />
+            <line x1="15" y1="10" x2="15" y2="20" />
+          </svg>
+        </div>
+        <div class="text-left leading-tight">
+          <div class="font-bold text-base tracking-tight text-ink">하루원</div>
+          <div class="text-[11px] text-muted hidden sm:block">5분 단위 스터디 플래너 & 캘린더</div>
+        </div>
+      </button>
+
+      <!-- 뷰 전환 탭 -->
+      <div class="flex items-center bg-[#EFEAE2] p-1 rounded-2xl border border-line">
+        <button id="navCalendarBtn" class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="3" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          달력
+        </button>
+        <button id="navPlannerBtn" class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+          </svg>
+          타임테이블
+        </button>
+      </div>
+
+      <button id="headerTodayBtn" class="px-3.5 py-1.5 rounded-xl bg-white border border-line text-xs sm:text-sm font-medium text-ink hover:bg-[#F3EFE9] transition-colors shadow-sm">
+        오늘로
+      </button>
+    </div>
+  </header>
+
+  <!-- 메인 컨테이너 -->
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+    <!-- ==================== 1. 월간 달력 뷰 ==================== -->
+    <section id="calendarView" class="view-enter">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <p class="text-xs font-medium text-accent tracking-wide mb-1">MONTHLY CALENDAR</p>
+          <h1 id="calendarMonthTitle" class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">2026년 12월</h1>
+          <p class="text-sm text-muted mt-1">날짜를 클릭하면 그날의 <span class="text-ink font-medium">5분 단위 타임테이블</span>을 작성하고 한눈에 볼 수 있어요.</p>
+        </div>
+
+        <div class="flex items-center gap-2 self-start sm:self-auto">
+          <button id="prevMonthBtn" class="w-10 h-10 rounded-2xl bg-white border border-line flex items-center justify-center hover:bg-[#F3EFE9] transition-colors shadow-sm" aria-label="이전 달">
+            <svg class="w-5 h-5 text-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+          <button id="calendarTodayBtn" class="h-10 px-4 rounded-2xl bg-[#2D2A26] text-white text-sm font-medium hover:bg-[#413D37] transition-colors shadow-sm">
+            오늘
+          </button>
+          <button id="nextMonthBtn" class="w-10 h-10 rounded-2xl bg-white border border-line flex items-center justify-center hover:bg-[#F3EFE9] transition-colors shadow-sm" aria-label="다음 달">
+            <svg class="w-5 h-5 text-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 달력 카드 -->
+      <div class="bg-white rounded-3xl border border-line shadow-soft p-3 sm:p-6">
+        <div class="grid grid-cols-7 gap-1.5 sm:gap-2 mb-2 text-center text-xs sm:text-sm font-semibold">
+          <div class="py-2 text-[#D46A5E]">일</div>
+          <div class="py-2 text-muted">월</div>
+          <div class="py-2 text-muted">화</div>
+          <div class="py-2 text-muted">수</div>
+          <div class="py-2 text-muted">목</div>
+          <div class="py-2 text-muted">금</div>
+          <div class="py-2 text-[#5B87B0]">토</div>
+        </div>
+        <div id="calendarGrid" class="grid grid-cols-7 gap-1.5 sm:gap-2.5"></div>
+      </div>
+
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-muted px-1">
+        <div class="flex items-center gap-4">
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-accent inline-block"></span>
+            일정이 기록된 날
+          </span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#2D2A26] inline-block"></span>
+            오늘
+          </span>
+        </div>
+        <div id="monthStatsText">이번 달 기록된 날: 0일</div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. 타임테이블 플래너 상세 뷰 ==================== -->
+    <section id="plannerView" class="hidden view-enter">
+      <!-- 상단 날짜 네비게이션 -->
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <div class="flex items-center gap-3">
+          <button id="backToCalendarBtn" class="w-10 h-10 rounded-2xl bg-white border border-line flex items-center justify-center hover:bg-[#F3EFE9] transition-colors shadow-sm shrink-0" title="달력으로 돌아가기">
+            <svg class="w-5 h-5 text-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 id="plannerDateTitle" class="text-xl sm:text-2xl font-bold tracking-tight text-ink">2026년 12월 30일 (수)</h2>
+              <span id="plannerTodayBadge" class="hidden px-2 py-0.5 rounded-full bg-[#FCE9E2] text-accent text-[11px] font-semibold">오늘</span>
+            </div>
+            <p class="text-xs sm:text-sm text-muted mt-0.5">텍스트를 수정하면 오른쪽 5분 단위 타임테이블이 실시간으로 채워져요.</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 self-start md:self-auto">
+          <button id="prevDayBtn" class="px-3 h-9 rounded-xl bg-white border border-line text-xs font-medium text-ink hover:bg-[#F3EFE9] transition-colors shadow-sm">
+            ← 전날
+          </button>
+          <button id="nextDayBtn" class="px-3 h-9 rounded-xl bg-white border border-line text-xs font-medium text-ink hover:bg-[#F3EFE9] transition-colors shadow-sm">
+            다음날 →
+          </button>
+          <div class="h-5 w-px bg-line mx-1 hidden sm:block"></div>
+          <span id="saveIndicator" class="text-xs text-muted flex items-center gap-1.5 bg-white/80 px-2.5 h-9 rounded-xl border border-line">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            자동 저장됨
+          </span>
+        </div>
+      </div>
+
+      <!-- 좌측 에디터 / 우측 타임테이블 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- 좌측: 텍스트 입력 + 타임라인 -->
+        <div class="lg:col-span-5 flex flex-col gap-5">
+          <div class="bg-white rounded-3xl border border-line shadow-soft p-5">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <label for="scheduleInput" class="font-bold text-sm sm:text-base text-ink flex items-center gap-2">
+                <span class="w-2 h-5 rounded-full bg-accent inline-block"></span>
+                오늘의 시간 기록
+              </label>
+              <div class="flex items-center gap-1.5">
+                <button id="loadExampleBtn" class="px-2.5 py-1 rounded-xl bg-[#F4EFE8] hover:bg-[#EAE3D8] text-[11px] sm:text-xs font-medium text-ink transition-colors">
+                  예시 불러오기
+                </button>
+                <button id="clearDayBtn" class="px-2.5 py-1 rounded-xl bg-[#FDF2F0] hover:bg-[#FBE2DD] text-[11px] sm:text-xs font-medium text-[#C85A4B] transition-colors">
+                  초기화
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              id="scheduleInput"
+              rows="9"
+              spellcheck="false"
+              placeholder="예시처럼 자유롭게 적어보세요:&#10;7:20 짐챙기기&#10;7:40 씻기&#10;8/20 밥&#10;8:40 화장&#10;9:20 짐챙기기&#10;9:30 이동&#10;09:30-11:00 공부"
+              class="w-full rounded-2xl border border-line bg-[#FCFBF9] p-4 text-sm sm:text-[15px] leading-relaxed text-ink placeholder:text-[#B5AEA4] focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent/60 resize-y font-sans"
+            ></textarea>
+
+            <div class="mt-3 p-3 rounded-2xl bg-[#FAF7F2] border border-line/70 text-[11px] sm:text-xs text-muted leading-relaxed">
+              <div class="font-semibold text-ink mb-1">💡 자동 인식 규칙</div>
+              <ul class="space-y-0.5 list-disc list-inside">
+                <li>구분자 자유: <code class="px-1 py-0.5 bg-white rounded border border-line text-ink">7:20</code>, <code class="px-1 py-0.5 bg-white rounded border border-line text-ink">8/20</code>, <code class="px-1 py-0.5 bg-white rounded border border-line text-ink">9.30</code>, <code class="px-1 py-0.5 bg-white rounded border border-line text-ink">9시 30분</code></li>
+                <li>끝 시간은 다음 일정 시작 시간으로 자동 계산 (마지막은 1시간)</li>
+                <li>직접 범위 지정도 가능: <code class="px-1 py-0.5 bg-white rounded border border-line text-ink">09:30-11:00 공부</code></li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- 타임라인 리스트 -->
+          <div class="bg-white rounded-3xl border border-line shadow-soft p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="font-bold text-sm sm:text-base text-ink flex items-center gap-2">
+                <span class="w-2 h-5 rounded-full bg-[#81B29A] inline-block"></span>
+                정리된 타임라인
+              </h3>
+              <span id="eventCountBadge" class="px-2.5 py-0.5 rounded-full bg-[#F4EFE8] text-xs font-medium text-muted">0개</span>
+            </div>
+            <div id="timelineList" class="space-y-2 max-h-[340px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+
+        <!-- 우측: 5분 단위 타임테이블 표 카드 -->
+        <div class="lg:col-span-7 bg-white rounded-3xl border border-line shadow-soft p-4 sm:p-6 flex flex-col">
+          <!-- 헤더 & 시간 범위 설정 -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-line">
+            <div>
+              <h3 class="font-bold text-base sm:text-lg text-ink flex items-center gap-2">
+                5분 단위 타임테이블
+                <span class="px-2 py-0.5 rounded-full bg-[#F4EFE8] text-[10px] font-semibold text-muted">10분×1시간 = 정사각형</span>
+              </h3>
+              <p class="text-xs text-muted mt-0.5">가로는 5분 단위 12칸(0~60분), 세로는 시간대입니다.</p>
+            </div>
+
+            <!-- 시작/종료 시간 설정 -->
+            <div class="flex items-center gap-1.5 bg-[#FAF7F2] px-2.5 py-1.5 rounded-2xl border border-line self-start sm:self-auto">
+              <label for="startHourSelect" class="text-[11px] font-medium text-muted">시작</label>
+              <select id="startHourSelect" class="bg-white border border-line rounded-lg px-1.5 py-1 text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"></select>
+              <span class="text-xs text-muted">~</span>
+              <label for="endHourSelect" class="text-[11px] font-medium text-muted">종료</label>
+              <select id="endHourSelect" class="bg-white border border-line rounded-lg px-1.5 py-1 text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent/30"></select>
+            </div>
+          </div>
+
+          <!-- 타임테이블 그리드 컨테이너 -->
+          <div class="w-full overflow-x-auto pb-1">
+            <div class="min-w-[300px] border-t border-l border-line rounded-2xl overflow-hidden bg-white">
+              <!-- 상단 분(0~60) 헤더 -->
+              <div id="timetableHeader" class="tt-row bg-[#FAF7F2] border-b border-line sticky top-0 z-20"></div>
+              <!-- 시간 행 본문 -->
+              <div id="timetableBody"></div>
+            </div>
+          </div>
+
+          <!-- 하단 요약 통계 -->
+          <div class="mt-4 pt-4 border-t border-line grid grid-cols-3 gap-3 text-center">
+            <div class="bg-[#FAF8F5] rounded-2xl p-3 border border-line/60">
+              <div class="text-[11px] text-muted">등록된 일정</div>
+              <div id="statCount" class="text-base sm:text-lg font-bold text-ink mt-0.5">0개</div>
+            </div>
+            <div class="bg-[#FAF8F5] rounded-2xl p-3 border border-line/60">
+              <div class="text-[11px] text-muted">총 계획 시간</div>
+              <div id="statDuration" class="text-base sm:text-lg font-bold text-ink mt-0.5">0분</div>
+            </div>
+            <div class="bg-[#FAF8F5] rounded-2xl p-3 border border-line/60">
+              <div class="text-[11px] text-muted">첫 일정 ~ 종료</div>
+              <div id="statRange" class="text-xs sm:text-sm font-bold text-ink mt-1.5">-</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+
+  <!-- 마우스 호버 툴팁 -->
+  <div id="chartTooltip" class="fixed z-50 opacity-0 bg-[#2D2A26] text-white px-3.5 py-2.5 rounded-2xl shadow-xl text-xs max-w-[220px]">
+    <div id="tooltipTitle" class="font-bold text-sm mb-0.5"></div>
+    <div id="tooltipTime" class="text-[#E5DFD5]"></div>
+    <div id="tooltipDuration" class="text-[#F4A261] font-medium mt-0.5"></div>
+  </div>
+
+  <!-- 토스트 메시지 -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 pointer-events-none transition-all duration-300 bg-[#2D2A26] text-white text-xs sm:text-sm px-4 py-2.5 rounded-2xl shadow-lg">
+    알림
+  </div>
+
+  <!-- 초기화 확인 모달 -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl border border-line shadow-xl max-w-sm w-full p-6 view-enter">
+      <h4 class="text-lg font-bold text-ink mb-1.5">이 날의 기록을 비울까요?</h4>
+      <p class="text-sm text-muted mb-5">작성한 텍스트와 타임테이블이 모두 초기화됩니다.</p>
+      <div class="flex items-center justify-end gap-2">
+        <button id="cancelClearBtn" class="px-4 py-2 rounded-xl bg-[#F4EFE8] text-sm font-medium text-ink hover:bg-[#EAE3D8] transition-colors">취소</button>
+        <button id="confirmClearBtn" class="px-4 py-2 rounded-xl bg-[#D46A5E] text-sm font-medium text-white hover:bg-[#C0594D] transition-colors">초기화</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 상수 및 설정
+    // =========================================================================
+    const STORAGE_KEY = 'haruone_circle_planner_v1';
+    const SETTINGS_KEY = 'haruone_timetable_settings_v1';
+
+    const DEFAULT_EXAMPLE = `7:20 짐챙기기
+7:40 씻기
+8/20 밥
+8:40 화장
+9:20 짐챙기기
+9:30 이동`;
+
+    const PASTEL_PALETTE = [
+      '#FFD6CC', // 피치
+      '#FCECC9', // 버터
+      '#D6EBD8', // 세이지 민트
+      '#D4E6F6', // 스카이
+      '#E5D9F2', // 라벤더
+      '#F9D8E6', // 로즈
+      '#D9EFEA', // 아쿠아
+      '#FFE5C2', // 살구
+      '#E4E9C9', // 올리브
+      '#EEDBD2', // 베이지 로즈
+    ];
+
+    const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+    // =========================================================================
+    // 앱 상태
+    // =========================================================================
+    const todayDate = new Date();
+    const state = {
+      view: 'calendar', // 'calendar' | 'planner'
+      calYear: todayDate.getFullYear(),
+      calMonth: todayDate.getMonth(),
+      selectedDate: formatDateKey(todayDate),
+      startHour: 7,   // 기본 시작: 오전 7시
+      endHour: 25,    // 기본 종료: 다음날 새벽 1시 (25)
+      records: {},
+    };
+
+    // =========================================================================
+    // DOM 요소 캐시
+    // =========================================================================
+    const els = {
+      calendarView: document.getElementById('calendarView'),
+      plannerView: document.getElementById('plannerView'),
+      navCalendarBtn: document.getElementById('navCalendarBtn'),
+      navPlannerBtn: document.getElementById('navPlannerBtn'),
+      brandHomeBtn: document.getElementById('brandHomeBtn'),
+      headerTodayBtn: document.getElementById('headerTodayBtn'),
+
+      // 달력
+      calendarMonthTitle: document.getElementById('calendarMonthTitle'),
+      calendarGrid: document.getElementById('calendarGrid'),
+      prevMonthBtn: document.getElementById('prevMonthBtn'),
+      nextMonthBtn: document.getElementById('nextMonthBtn'),
+      calendarTodayBtn: document.getElementById('calendarTodayBtn'),
+      monthStatsText: document.getElementById('monthStatsText'),
+
+      // 플래너
+      backToCalendarBtn: document.getElementById('backToCalendarBtn'),
+      plannerDateTitle: document.getElementById('plannerDateTitle'),
+      plannerTodayBadge: document.getElementById('plannerTodayBadge'),
+      prevDayBtn: document.getElementById('prevDayBtn'),
+      nextDayBtn: document.getElementById('nextDayBtn'),
+      saveIndicator: document.getElementById('saveIndicator'),
+      scheduleInput: document.getElementById('scheduleInput'),
+      loadExampleBtn: document.getElementById('loadExampleBtn'),
+      clearDayBtn: document.getElementById('clearDayBtn'),
+      timelineList: document.getElementById('timelineList'),
+      eventCountBadge: document.getElementById('eventCountBadge'),
+
+      // 타임테이블
+      startHourSelect: document.getElementById('startHourSelect'),
+      endHourSelect: document.getElementById('endHourSelect'),
+      timetableHeader: document.getElementById('timetableHeader'),
+      timetableBody: document.getElementById('timetableBody'),
+      statCount: document.getElementById('statCount'),
+      statDuration: document.getElementById('statDuration'),
+      statRange: document.getElementById('statRange'),
+
+      // 툴팁 & 모달 & 토스트
+      tooltip: document.getElementById('chartTooltip'),
+      tooltipTitle: document.getElementById('tooltipTitle'),
+      tooltipTime: document.getElementById('tooltipTime'),
+      tooltipDuration: document.getElementById('tooltipDuration'),
+      toast: document.getElementById('toast'),
+      confirmModal: document.getElementById('confirmModal'),
+      cancelClearBtn: document.getElementById('cancelClearBtn'),
+      confirmClearBtn: document.getElementById('confirmClearBtn'),
+    };
+
+    // =========================================================================
+    // 유틸리티 함수
+    // =========================================================================
+    function formatDateKey(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseDateKey(key) {
+      const [y, m, d] = key.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function formatMinutes(totalMin) {
+      const wrapped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+      const h = Math.floor(wrapped / 60);
+      const m = wrapped % 60;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function formatDuration(mins) {
+      const m = Math.max(0, Math.round(mins));
+      const h = Math.floor(m / 60);
+      const r = m % 60;
+      if (h > 0 && r > 0) return `${h}시간 ${r}분`;
+      if (h > 0) return `${h}시간`;
+      return `${r}분`;
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.remove('opacity-0', 'translate-y-2');
+      els.toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        els.toast.classList.remove('opacity-100', 'translate-y-0');
+        els.toast.classList.add('opacity-0', 'translate-y-2');
+      }, 1900);
+    }
+
+    function loadSettings() {
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.startHour === 'number') state.startHour = parsed.startHour;
+          if (typeof parsed.endHour === 'number') state.endHour = parsed.endHour;
+        }
+      } catch (e) {
+        console.error('설정 로드 실패:', e);
+      }
+      if (state.endHour <= state.startHour) {
+        state.startHour = 7;
+        state.endHour = 25;
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+          startHour: state.startHour,
+          endHour: state.endHour,
+        }));
+      } catch (e) {
+        console.error('설정 저장 실패:', e);
+      }
+    }
+
+    function loadRecords() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          state.records = JSON.parse(raw) || {};
+        }
+      } catch (e) {
+        console.error('로컬스토리지 로드 실패:', e);
+        state.records = {};
+      }
+
+      const todayKey = formatDateKey(todayDate);
+      if (Object.keys(state.records).length === 0 && !state.records[todayKey]) {
+        state.records[todayKey] = DEFAULT_EXAMPLE;
+        saveRecords();
+      }
+    }
+
+    function saveRecords() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records));
+        els.saveIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>자동 저장됨`;
+      } catch (e) {
+        console.error('로컬스토리지 저장 실패:', e);
+        els.saveIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-400"></span>저장 실패`;
+      }
+    }
+
+    // =========================================================================
+    // 시간 범위 드롭다운 초기화
+    // =========================================================================
+    function formatHourOption(h) {
+      if (h < 24) return `${String(h).padStart(2, '0')}:00`;
+      return `익일 ${String(h - 24).padStart(2, '0')}:00`;
+    }
+
+    function initHourSelects() {
+      let startHtml = '';
+      for (let h = 0; h <= 23; h++) {
+        startHtml += `<option value="${h}">${formatHourOption(h)}</option>`;
+      }
+      els.startHourSelect.innerHTML = startHtml;
+      els.startHourSelect.value = String(state.startHour);
+
+      populateEndHourOptions();
+    }
+
+    function populateEndHourOptions() {
+      const minEnd = state.startHour + 1;
+      let endHtml = '';
+      for (let h = minEnd; h <= 30; h++) {
+        endHtml += `<option value="${h}">${formatHourOption(h)}</option>`;
+      }
+      els.endHourSelect.innerHTML = endHtml;
+      if (state.endHour < minEnd) {
+        state.endHour = Math.min(30, minEnd + 1);
+      }
+      els.endHourSelect.value = String(state.endHour);
+    }
+
+    // =========================================================================
+    // 텍스트 파서
+    // =========================================================================
+    function parseSingleTime(str) {
+      if (!str) return null;
+      let text = str.trim();
+      let isPM = false;
+      let isAM = false;
+
+      if (/^(오후|PM|pm)/i.test(text)) {
+        isPM = true;
+        text = text.replace(/^(오후|PM|pm)\s*/i, '');
+      } else if (/^(오전|AM|am)/i.test(text)) {
+        isAM = true;
+        text = text.replace(/^(오전|AM|am)\s*/i, '');
+      }
+
+      let h = null;
+      let m = 0;
+
+      const korMatch = text.match(/^(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분?)?$/);
+      if (korMatch) {
+        h = parseInt(korMatch[1], 10);
+        m = korMatch[2] ? parseInt(korMatch[2], 10) : 0;
+      } else {
+        const sepMatch = text.match(/^(\d{1,2})\s*[:/.]\s*(\d{1,2})$/);
+        if (sepMatch) {
+          h = parseInt(sepMatch[1], 10);
+          m = parseInt(sepMatch[2], 10);
+        }
+      }
+
+      if (h === null || isNaN(h) || isNaN(m)) return null;
+      if (m < 0 || m > 59 || h < 0 || h > 29) return null;
+
+      if (isPM && h < 12) h += 12;
+      if (isAM && h === 12) h = 0;
+
+      return h * 60 + m;
+    }
+
+    function parseScheduleText(rawText) {
+      if (!rawText || !rawText.trim()) return [];
+
+      const lines = rawText.split(/\r?\n/);
+      const parsed = [];
+
+      const timeTokenPattern = `(?:(?:오전|오후|AM|PM)\\s*)?(?:\\d{1,2}\\s*시(?:\\s*\\d{1,2}\\s*분?)?|\\d{1,2}\\s*[:/.]\\s*\\d{1,2})`;
+      const lineRegex = new RegExp(`^\\s*(${timeTokenPattern})(?:\\s*[-~–—]\\s*(${timeTokenPattern}))?\\s*(.*)$`, 'i');
+
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+
+        const match = trimmed.match(lineRegex);
+        if (!match) return;
+
+        const startMin = parseSingleTime(match[1]);
+        if (startMin === null) return;
+
+        const explicitEndMin = match[2] ? parseSingleTime(match[2]) : null;
+        const label = (match[3] || '').trim() || '일정';
+
+        parsed.push({ id: idx, startMin, explicitEndMin, label });
+      });
+
+      parsed.sort((a, b) => a.startMin - b.startMin);
+
+      return parsed.map((item, i) => {
+        let endMin = item.explicitEndMin;
+
+        if (endMin !== null) {
+          if (endMin <= item.startMin) endMin += 1440;
+        } else {
+          if (i < parsed.length - 1) {
+            const nextStart = parsed[i + 1].startMin;
+            endMin = nextStart > item.startMin ? nextStart : item.startMin + 60;
+          } else {
+            endMin = item.startMin + 60;
+          }
+        }
+
+        const duration = Math.max(5, endMin - item.startMin);
+
+        return {
+          ...item,
+          endMin: item.startMin + duration,
+          duration,
+          color: PASTEL_PALETTE[i % PASTEL_PALETTE.length],
+        };
+      });
+    }
+
+    // =========================================================================
+    // 5분 단위 타임테이블 렌더링
+    // =========================================================================
+    function renderTimetableHeader() {
+      let html = `<div class="border-r border-line flex items-center justify-center text-[10px] sm:text-[11px] font-bold text-muted py-2">시간</div>`;
+      for (let i = 0; i < 12; i++) {
+        const endMin = (i + 1) * 5;
+        const isTen = endMin % 10 === 0;
+        const isThirty = endMin === 30;
+        const borderClass = isThirty
+          ? 'border-r-[1.5px] border-r-[#C8BFB3]'
+          : (isTen ? 'border-r border-r-[#DFD8CE]' : 'border-r border-r-[#EFEAE2]');
+        html += `
+          <div class="${borderClass} flex items-center justify-center py-2 text-[9px] sm:text-[10px] ${isTen ? 'font-bold text-ink' : 'font-normal text-[#B5AEA4]'}">
+            ${endMin === 60 ? '60' : (i === 0 ? '5' : endMin)}
+          </div>`;
+      }
+      els.timetableHeader.innerHTML = html;
+    }
+
+    function renderTimetable(events) {
+      const startH = state.startHour;
+      const endH = state.endHour;
+
+      // 각 5분 슬롯에 어떤 일정이 들어가는지 매핑 (key: slotStartMin)
+      // 자정(24:00) 이후 표시를 위해 0~1439 일정이 startH~endH 안에 걸치면 +1440 복사본도 체크
+      const slotMap = new Map();
+      events.forEach(ev => {
+        const candidates = [
+          { ...ev, s: ev.startMin, e: ev.endMin },
+          { ...ev, s: ev.startMin + 1440, e: ev.endMin + 1440 },
+        ];
+        candidates.forEach(c => {
+          const winStart = startH * 60;
+          const winEnd = endH * 60;
+          if (c.e <= winStart || c.s >= winEnd) return;
+
+          const startSlot = Math.floor(Math.max(c.s, winStart) / 5) * 5;
+          const endSlot = Math.ceil(Math.min(c.e, winEnd) / 5) * 5;
+
+          for (let t = startSlot; t < endSlot; t += 5) {
+            if (!slotMap.has(t)) {
+              slotMap.set(t, {
+                ev,
+                isFirstInRow: false,
+                rowStartSlot: t,
+                spanInRow: 1,
+              });
+            }
+          }
+        });
+      });
+
+      let bodyHtml = '';
+      for (let h = startH; h < endH; h++) {
+        const isNextDay = h >= 24;
+        const displayH = isNextDay ? h - 24 : h;
+        const hourLabel = `${String(displayH).padStart(2, '0')}:00`;
+
+        bodyHtml += `<div class="tt-row">`;
+        bodyHtml += `
+          <div class="border-r border-b border-line bg-[#FCFBF9] flex flex-col items-center justify-center px-1 select-none">
+            ${isNextDay ? `<span class="text-[8px] sm:text-[9px] text-accent font-semibold leading-none mb-0.5">익일</span>` : ''}
+            <span class="text-[10px] sm:text-xs font-semibold text-ink tabular-nums">${hourLabel}</span>
+          </div>`;
+
+        // 해당 줄에서 같은 일정의 연속 칸 계산 (라벨 표시용)
+        const rowSlots = [];
+        for (let i = 0; i < 12; i++) {
+          const t = h * 60 + i * 5;
+          rowSlots.push(slotMap.get(t)?.ev || null);
+        }
+
+        const labelInfo = new Map();
+        let i = 0;
+        while (i < 12) {
+          const ev = rowSlots[i];
+          if (!ev) { i++; continue; }
+          let j = i + 1;
+          while (j < 12 && rowSlots[j] && rowSlots[j].id === ev.id) j++;
+          const span = j - i;
+          // 이 행에서 해당 일정의 시작점이고, 이전 행의 마지막이 같은 일정이 아닐 때(또는 행이 바뀐 경우 2칸 이상일 때) 라벨 표시
+          const isTrueStart = (ev.startMin >= h * 60 + i * 5 && ev.startMin < h * 60 + (i + 1) * 5) ||
+                              (ev.startMin + 1440 >= h * 60 + i * 5 && ev.startMin + 1440 < h * 60 + (i + 1) * 5);
+          if (isTrueStart || (i === 0 && span >= 2)) {
+            labelInfo.set(i, { text: ev.label, span });
+          }
+          i = j;
+        }
+
+        for (let col = 0; col < 12; col++) {
+          const t = h * 60 + col * 5;
+          const slot = slotMap.get(t);
+          const minEnd = (col + 1) * 5;
+          const colClass = minEnd === 30 ? 'col-30' : (minEnd === 60 ? 'col-60' : (minEnd % 10 === 0 ? 'col-10' : ''));
+
+          if (slot) {
+            const label = labelInfo.get(col);
+            const labelHtml = label
+              ? `<div class="tt-event-label" style="width: calc(${label.span * 100}% - 6px);">${escapeHtml(label.text)}</div>`
+              : '';
+            bodyHtml += `
+              <div
+                class="tt-cell tt-cell-filled ${colClass}"
+                style="background-color: ${slot.ev.color};"
+                data-ev-id="${slot.ev.id}"
+              >${labelHtml}</div>`;
+          } else {
+            bodyHtml += `<div class="tt-cell ${colClass}"></div>`;
+          }
+        }
+
+        bodyHtml += `</div>`;
+      }
+
+      els.timetableBody.innerHTML = bodyHtml;
+
+      // 툴팁 이벤트 바인딩
+      const evById = new Map(events.map(e => [String(e.id), e]));
+      els.timetableBody.querySelectorAll('.tt-cell-filled').forEach(cell => {
+        const ev = evById.get(cell.dataset.evId);
+        if (!ev) return;
+        cell.addEventListener('mouseenter', (e) => showTooltip(e, ev));
+        cell.addEventListener('mousemove', (e) => moveTooltip(e));
+        cell.addEventListener('mouseleave', hideTooltip);
+      });
+    }
+
+    function showTooltip(e, ev) {
+      els.tooltipTitle.textContent = ev.label;
+      els.tooltipTime.textContent = `${formatMinutes(ev.startMin)} ~ ${formatMinutes(ev.endMin)}`;
+      els.tooltipDuration.textContent = `소요 시간: ${formatDuration(ev.duration)}`;
+      els.tooltip.classList.remove('opacity-0');
+      els.tooltip.classList.add('opacity-100');
+      moveTooltip(e);
+    }
+
+    function moveTooltip(e) {
+      const x = Math.min(window.innerWidth - 230, e.clientX + 14);
+      const y = Math.max(12, e.clientY - 12);
+      els.tooltip.style.left = `${x}px`;
+      els.tooltip.style.top = `${y}px`;
+    }
+
+    function hideTooltip() {
+      els.tooltip.classList.remove('opacity-100');
+      els.tooltip.classList.add('opacity-0');
+    }
+
+    // =========================================================================
+    // 타임라인 & 통계 렌더링
+    // =========================================================================
+    function renderTimeline(events) {
+      els.eventCountBadge.textContent = `${events.length}개`;
+      els.statCount.textContent = `${events.length}개`;
+
+      if (events.length === 0) {
+        els.timelineList.innerHTML = `
+          <div class="text-center py-8 text-xs text-muted bg-[#FAF8F5] rounded-2xl border border-dashed border-line">
+            아직 인식된 일정이 없어요.<br/>
+            위 입력창에 <span class="text-ink font-medium">7:20 짐챙기기</span>처럼 적어보세요!
+          </div>`;
+        els.statDuration.textContent = '0분';
+        els.statRange.textContent = '-';
+        return;
+      }
+
+      const totalMins = events.reduce((acc, ev) => acc + ev.duration, 0);
+      els.statDuration.textContent = formatDuration(totalMins);
+      els.statRange.textContent = `${formatMinutes(events[0].startMin)} ~ ${formatMinutes(events[events.length - 1].endMin)}`;
+
+      els.timelineList.innerHTML = events.map(ev => `
+        <div class="flex items-center gap-3 p-2.5 rounded-2xl bg-[#FCFBF9] border border-line/70 hover:bg-[#F6F2EC] transition-colors">
+          <div class="w-3 h-10 rounded-full shrink-0" style="background-color: ${ev.color}"></div>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-sm text-ink truncate">${escapeHtml(ev.label)}</div>
+            <div class="text-xs text-muted">${formatMinutes(ev.startMin)} - ${formatMinutes(ev.endMin)}</div>
+          </div>
+          <span class="px-2.5 py-1 rounded-xl bg-white border border-line text-[11px] font-medium text-muted shrink-0">
+            ${formatDuration(ev.duration)}
+          </span>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================================
+    // 월간 달력 렌더링
+    // =========================================================================
+    function renderCalendar() {
+      const year = state.calYear;
+      const month = state.calMonth;
+      const todayKey = formatDateKey(todayDate);
+
+      els.calendarMonthTitle.textContent = `${year}년 ${month + 1}월`;
+
+      const firstDay = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const prevMonthDays = new Date(year, month, 0).getDate();
+
+      let html = '';
+      let recordedDaysCount = 0;
+
+      for (let i = 0; i < firstDay; i++) {
+        const d = prevMonthDays - firstDay + 1 + i;
+        html += `<div class="h-16 sm:h-24 rounded-2xl p-1.5 sm:p-2 text-xs text-[#C7C0B6] bg-[#FAF8F5]/60 select-none">${d}</div>`;
+      }
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateObj = new Date(year, month, d);
+        const key = formatDateKey(dateObj);
+        const dow = dateObj.getDay();
+        const isToday = key === todayKey;
+        const raw = state.records[key] || '';
+        const events = parseScheduleText(raw);
+        const hasEvents = events.length > 0;
+        if (hasEvents) recordedDaysCount++;
+
+        const numColor = isToday
+          ? 'bg-[#2D2A26] text-white'
+          : (dow === 0 ? 'text-[#D46A5E]' : (dow === 6 ? 'text-[#5B87B0]' : 'text-ink'));
+
+        const previewHtml = hasEvents
+          ? `<div class="mt-auto space-y-0.5 hidden sm:block">
+              ${events.slice(0, 2).map(ev => `
+                <div class="truncate text-[10px] px-1.5 py-0.5 rounded-md text-ink/90 font-medium" style="background-color: ${ev.color}">
+                  ${formatMinutes(ev.startMin)} ${escapeHtml(ev.label)}
+                </div>
+              `).join('')}
+              ${events.length > 2 ? `<div class="text-[10px] text-muted pl-1">+${events.length - 2}개 더</div>` : ''}
+            </div>
+            <div class="mt-auto sm:hidden flex items-center justify-center gap-0.5">
+              ${events.slice(0, 3).map(ev => `<span class="w-1.5 h-1.5 rounded-full" style="background-color: ${ev.color}"></span>`).join('')}
+            </div>`
+          : '';
+
+        html += `
+          <button
+            data-date="${key}"
+            class="cal-cell h-16 sm:h-24 rounded-2xl p-1.5 sm:p-2 border text-left flex flex-col ${isToday ? 'border-[#2D2A26]/40 bg-[#FFFBF5]' : 'border-line bg-white'} hover:border-accent/60 focus:outline-none"
+          >
+            <div class="flex items-center justify-between w-full">
+              <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs sm:text-sm font-semibold ${numColor}">
+                ${d}
+              </span>
+              ${hasEvents ? `<span class="px-1.5 py-0.5 rounded-full bg-[#FCE9E2] text-accent text-[10px] font-bold hidden sm:inline-block">${events.length}</span>` : ''}
+            </div>
+            ${previewHtml}
+          </button>
+        `;
+      }
+
+      const totalCells = firstDay + daysInMonth;
+      const trailing = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
+      for (let i = 1; i <= trailing; i++) {
+        html += `<div class="h-16 sm:h-24 rounded-2xl p-1.5 sm:p-2 text-xs text-[#C7C0B6] bg-[#FAF8F5]/60 select-none">${i}</div>`;
+      }
+
+      els.calendarGrid.innerHTML = html;
+      els.monthStatsText.textContent = `이번 달 기록된 날: ${recordedDaysCount}일`;
+
+      els.calendarGrid.querySelectorAll('button[data-date]').forEach(btn => {
+        btn.addEventListener('click', () => openPlanner(btn.dataset.date));
+      });
+    }
+
+    // =========================================================================
+    // 뷰 전환 & 업데이트
+    // =========================================================================
+    function updateNavStyles() {
+      const activeCls = ['bg-white', 'text-ink', 'shadow-sm'];
+      const inactiveCls = ['text-muted', 'hover:text-ink'];
+
+      if (state.view === 'calendar') {
+        els.navCalendarBtn.classList.add(...activeCls);
+        els.navCalendarBtn.classList.remove(...inactiveCls);
+        els.navPlannerBtn.classList.remove(...activeCls);
+        els.navPlannerBtn.classList.add(...inactiveCls);
+      } else {
+        els.navPlannerBtn.classList.add(...activeCls);
+        els.navPlannerBtn.classList.remove(...inactiveCls);
+        els.navCalendarBtn.classList.remove(...activeCls);
+        els.navCalendarBtn.classList.add(...inactiveCls);
+      }
+    }
+
+    function openCalendar() {
+      state.view = 'calendar';
+      els.plannerView.classList.add('hidden');
+      els.calendarView.classList.remove('hidden');
+      updateNavStyles();
+      renderCalendar();
+    }
+
+    function openPlanner(dateKey) {
+      state.selectedDate = dateKey;
+      const d = parseDateKey(dateKey);
+      state.calYear = d.getFullYear();
+      state.calMonth = d.getMonth();
+
+      state.view = 'planner';
+      els.calendarView.classList.add('hidden');
+      els.plannerView.classList.remove('hidden');
+      updateNavStyles();
+
+      const todayKey = formatDateKey(todayDate);
+      els.plannerDateTitle.textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DAY_NAMES[d.getDay()]})`;
+      els.plannerTodayBadge.classList.toggle('hidden', dateKey !== todayKey);
+
+      els.scheduleInput.value = state.records[dateKey] || '';
+      refreshPlannerOutput();
+    }
+
+    function refreshPlannerOutput() {
+      const events = parseScheduleText(els.scheduleInput.value);
+      renderTimetable(events);
+      renderTimeline(events);
+    }
+
+    // =========================================================================
+    // 이벤트 바인딩
+    // =========================================================================
+    function bindEvents() {
+      els.brandHomeBtn.addEventListener('click', openCalendar);
+      els.navCalendarBtn.addEventListener('click', openCalendar);
+      els.navPlannerBtn.addEventListener('click', () => openPlanner(state.selectedDate));
+      els.backToCalendarBtn.addEventListener('click', openCalendar);
+
+      const goToday = () => {
+        const todayKey = formatDateKey(todayDate);
+        state.calYear = todayDate.getFullYear();
+        state.calMonth = todayDate.getMonth();
+        if (state.view === 'calendar') {
+          renderCalendar();
+        } else {
+          openPlanner(todayKey);
+        }
+      };
+      els.headerTodayBtn.addEventListener('click', goToday);
+      els.calendarTodayBtn.addEventListener('click', goToday);
+
+      els.prevMonthBtn.addEventListener('click', () => {
+        state.calMonth -= 1;
+        if (state.calMonth < 0) {
+          state.calMonth = 11;
+          state.calYear -= 1;
+        }
+        renderCalendar();
+      });
+
+      els.nextMonthBtn.addEventListener('click', () => {
+        state.calMonth += 1;
+        if (state.calMonth > 11) {
+          state.calMonth = 0;
+          state.calYear += 1;
+        }
+        renderCalendar();
+      });
+
+      els.prevDayBtn.addEventListener('click', () => {
+        const d = parseDateKey(state.selectedDate);
+        d.setDate(d.getDate() - 1);
+        openPlanner(formatDateKey(d));
+      });
+
+      els.nextDayBtn.addEventListener('click', () => {
+        const d = parseDateKey(state.selectedDate);
+        d.setDate(d.getDate() + 1);
+        openPlanner(formatDateKey(d));
+      });
+
+      els.scheduleInput.addEventListener('input', () => {
+        const val = els.scheduleInput.value;
+        if (val.trim()) {
+          state.records[state.selectedDate] = val;
+        } else {
+          delete state.records[state.selectedDate];
+        }
+        saveRecords();
+        refreshPlannerOutput();
+      });
+
+      // 시간대 변경
+      els.startHourSelect.addEventListener('change', () => {
+        state.startHour = parseInt(els.startHourSelect.value, 10);
+        populateEndHourOptions();
+        saveSettings();
+        refreshPlannerOutput();
+      });
+
+      els.endHourSelect.addEventListener('change', () => {
+        state.endHour = parseInt(els.endHourSelect.value, 10);
+        saveSettings();
+        refreshPlannerOutput();
+      });
+
+      els.loadExampleBtn.addEventListener('click', () => {
+        els.scheduleInput.value = DEFAULT_EXAMPLE;
+        state.records[state.selectedDate] = DEFAULT_EXAMPLE;
+        saveRecords();
+        refreshPlannerOutput();
+        showToast('예시 일정을 불러왔어요!');
+      });
+
+      els.clearDayBtn.addEventListener('click', () => {
+        if (!els.scheduleInput.value.trim()) return;
+        els.confirmModal.classList.remove('hidden');
+      });
+
+      els.cancelClearBtn.addEventListener('click', () => {
+        els.confirmModal.classList.add('hidden');
+      });
+
+      els.confirmClearBtn.addEventListener('click', () => {
+        els.scheduleInput.value = '';
+        delete state.records[state.selectedDate];
+        saveRecords();
+        refreshPlannerOutput();
+        els.confirmModal.classList.add('hidden');
+        showToast('이 날의 기록을 초기화했어요.');
+      });
+    }
+
+    // =========================================================================
+    // 초기화 실행
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadSettings();
+      loadRecords();
+      initHourSelects();
+      renderTimetableHeader();
+      bindEvents();
+      openCalendar();
+    });
+  </script>
+</body>
+</html>
